@@ -1,0 +1,35 @@
+name: refresh-data
+
+# Runs every weekday after the US stock market closes, and on demand from the
+# Actions tab ("Run workflow").
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"    # 22:30 UTC, Mon–Fri (2:30 pm Pacific / 3:30 pm in summer)
+  workflow_dispatch:
+
+permissions:
+  contents: write              # lets the job commit the refreshed data
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: pip install -r scripts/requirements.txt
+
+      - name: Build data (S&P 500 list + Yahoo prices + FRED)
+        run: python scripts/build_data.py
+
+      - name: Commit refreshed data
+        run: |
+          git config user.name  github-actions
+          git config user.email github-actions@github.com
+          git add docs/*.parquet
+          git commit -m "refresh data $(date -u +%F)" || exit 0   # nothing new = success
+          git push

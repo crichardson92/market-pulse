@@ -1,0 +1,228 @@
+##! experimental.access_modifiers
+##! experimental.givens
+
+// ---------------------------------------------------------------------------
+// Raw tables. Paths are relative to the repo root, so the same spelling works
+// in `malloyyo dashboard dev` and in the published GitHub Pages site.
+// ---------------------------------------------------------------------------
+source: companies_table is duckdb.table('docs/companies.parquet')
+source: prices_table is duckdb.table('docs/prices.parquet')
+source: macro_table is duckdb.table('docs/macro.parquet')
+
+// ---------------------------------------------------------------------------
+// Companies: one row per S&P 500 member
+// ---------------------------------------------------------------------------
+#" S&P 500 companies: sector, industry, headquarters and when each joined the index.
+#(agent) One row per company. `ticker` is the key; join prices on it.
+#(agent) `hq_state` is null for the ~30 companies headquartered outside the US; `hq_country` names the country.
+source: companies is companies_table include {
+  public: company, gics_sub_industry, hq_city, hq_state, hq_country, date_added,
+          last_close, last_trade_date
+  internal: symbol, gics_sector, founded
+} extend {
+  primary_key: ticker
+
+  #" Stock ticker symbol, e.g. NKE. Click to open the stock page.
+  # drill { to=[stock] }
+  # label="Ticker"
+  public dimension: ticker is symbol
+
+  #" GICS sector, e.g. Information Technology. Click to open the sector page.
+  # drill { to=[sector] }
+  # label="Sector"
+  public dimension: sector is gics_sector
+
+  # label="Industry"
+  public dimension: industry is gics_sub_industry
+
+  #" Year the company was founded.
+  # label="Founded"
+  public dimension: founded_year is founded::string
+
+  #" Number of companies.
+  # label="Companies"
+  public measure: company_count is count()
+
+  #" Most recent closing price (not affected by date filters).
+  # currency=usd label="Latest price"
+  public measure: latest_price is max(last_close)
+}
+
+// ---------------------------------------------------------------------------
+// Macro: one row per calendar day of economic data, plus the S&P 500 (SPY)
+// ---------------------------------------------------------------------------
+#" Daily economic data from FRED: Treasury yields, Fed funds, inflation, unemployment, VIX and the S&P 500 (SPY).
+#(agent) One row per calendar day. Monthly series (cpi_yoy, unemployment) repeat the latest published value every day until the next release.
+#(agent) For market-wide performance use `spy_return`; it compounds SPY's daily log returns over whatever dates are in scope.
+#(agent) Rates are in percent: 4.25 means 4.25%.
+source: macro is macro_table include {
+  public: obs_date, treasury_10y, treasury_2y, fed_funds, vix, cpi_yoy, unemployment,
+          yield_curve_spread, spy_close, is_trading_day
+  internal: spy_log_return, is_latest
+} extend {
+  primary_key: obs_date
+
+  #" Fed funds rate bucket, to compare markets across rate environments.
+  # label="Fed funds level"
+  public dimension: rate_regime is
+    pick '1. Near zero (<1%)' when fed_funds < 1
+    pick '2. Low (1–3%)' when fed_funds < 3
+    pick '3. Moderate (3–4.5%)' when fed_funds < 4.5
+    else '4. High (4.5%+)'
+
+  #" True when 10-year yields are above 2-year yields (a normal yield curve).
+  public dimension: curve_normal is yield_curve_spread > 0
+
+  #" S&P 500 total return (SPY) over the dates in scope, compounded.
+  # percent label="S&P 500 return"
+  public measure: spy_return is exp(sum(spy_log_return)) - 1
+
+  #" S&P 500 return scaled to one year, for comparing periods of different lengths.
+  # percent label="S&P 500 (annualized)"
+  public measure: spy_annualized_return is
+    exp(sum(spy_log_return) * 252 / count() { where: is_trading_day }) - 1
+
+  # number="0.00" label="10-yr Treasury"
+  public measure: avg_10y is avg(treasury_10y)
+  # number="0.00" label="2-yr Treasury"
+  public measure: avg_2y is avg(treasury_2y)
+  # number="0.00" label="Fed funds"
+  public measure: avg_fed_funds is avg(fed_funds)
+  # number="0.0" label="Inflation (CPI y/y)"
+  public measure: avg_cpi_yoy is avg(cpi_yoy)
+  # number="0.0" label="Unemployment"
+  public measure: avg_unemployment is avg(unemployment)
+  # number="0.0" label="VIX"
+  public measure: avg_vix is avg(vix)
+
+  // The latest_* measures read the newest day in the data, so they are blank
+  // when a date filter leaves that day out. Use them on unfiltered tiles.
+  #" Most recent 10-year Treasury yield, in percent.
+  # number="0.00"
+  public measure: latest_10y is max(treasury_10y) { where: is_latest }
+  #" Most recent effective Fed funds rate, in percent.
+  # number="0.00"
+  public measure: latest_fed_funds is max(fed_funds) { where: is_latest }
+  #" Most recent inflation rate (CPI, % change from a year earlier).
+  # number="0.0"
+  public measure: latest_cpi_yoy is max(cpi_yoy) { where: is_latest }
+}
+
+// ---------------------------------------------------------------------------
+// Prices: one row per company per trading day, joined to companies and macro
+// ---------------------------------------------------------------------------
+#" Daily S&P 500 stock prices since 2021: returns by stock, sector and industry, alongside rates and inflation.
+#(agent) One row per stock per trading day. Prices are adjusted for splits and dividends, so returns are total returns.
+#(agent) Use `period_return` for performance. For one stock it is that stock's compounded return over the dates in scope; for a group (sector, industry, all stocks) it is the return of the average stock, equal-weighted.
+#(agent) Compare against the market with `macro.spy_return`. Do not sum or average `close` across stocks.
+#(agent) Filter dates with `trade_date`. Data refreshes every weekday after the US market closes.
+source: prices is prices_table include {
+  public: trade_date, close
+  internal: symbol, log_return
+} extend {
+  join_one: companies on symbol = companies.ticker
+  join_one: macro on trade_date = macro.obs_date
+
+  #" Stock ticker symbol. Click to open the stock page.
+  # drill { to=[stock] }
+  # label="Ticker"
+  public dimension: ticker is symbol
+
+  #" One day's percent change in price.
+  # percent label="Daily return"
+  public dimension: daily_return is exp(log_return) - 1
+
+  #" Compounded return over the dates in scope. For a group of stocks, the equal-weighted return of the average stock.
+  # percent label="Return"
+  public measure: period_return is exp(avg(log_return) * count(trade_date)) - 1
+
+  #" Period return scaled to one year (252 trading days), for comparing periods of different lengths.
+  # percent label="Annualized return"
+  public measure: annualized_return is exp(avg(log_return) * 252) - 1
+
+  #" Annualized volatility: the standard deviation of daily returns, scaled to a year.
+  # percent label="Volatility"
+  public measure: volatility is stddev(log_return) * sqrt(252)
+
+  #" Share of trading days the price went up.
+  # percent label="% days up"
+  public measure: pct_days_up is count() { where: log_return > 0 } / count()
+
+  #" Highest and lowest close in scope.
+  # currency=usd label="High close"
+  public measure: high_close is max(close)
+  # currency=usd label="Low close"
+  public measure: low_close is min(close)
+
+  #" Number of distinct stocks.
+  # label="Stocks"
+  public measure: stock_count is count(symbol)
+
+  #" Number of trading days in scope.
+  # label="Trading days"
+  public measure: trading_days is count(trade_date)
+
+  #" Most recent trading day in the data.
+  # label="Data through"
+  public measure: data_through is max(trade_date)
+
+  // ---- reusable views ----------------------------------------------------
+
+  #" Sectors ranked by the average stock's return, with the S&P 500 for comparison.
+  public view: by_sector is {
+    group_by: companies.sector
+    aggregate: period_return, macro.spy_return, volatility, stock_count
+    order_by: period_return desc
+  }
+
+  #" Best-performing stocks.
+  public view: top_stocks is {
+    group_by: ticker, companies.company, companies.sector
+    aggregate: period_return, volatility, companies.latest_price
+    order_by: period_return desc
+    limit: 10
+  }
+
+  #" Worst-performing stocks.
+  public view: bottom_stocks is {
+    group_by: ticker, companies.company, companies.sector
+    aggregate: period_return, volatility, companies.latest_price
+    order_by: period_return asc
+    limit: 10
+  }
+
+  #" Monthly return of the average stock vs the S&P 500.
+  public view: by_month is {
+    group_by:
+      # label="Month"
+      trade_month is trade_date.month
+    aggregate: period_return, macro.spy_return
+    order_by: trade_month asc
+  }
+
+  #" Number of companies headquartered in each US state.
+  public view: hq_map is {
+    where: companies.hq_state is not null
+    group_by: companies.hq_state
+    aggregate: stock_count
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Givens: the dashboard filters. Each dashboard decides which ones it applies.
+// ---------------------------------------------------------------------------
+given:
+  # label="Time period"
+  PERIOD :: filter<date> is f''
+  # label="Sector" control=select suggest { query=sector_suggest dimension=sector }
+  SECTOR :: filter<string> is f''
+  # label="Ticker" suggest { query=ticker_suggest dimension=ticker }
+  TICKER :: filter<string> is f''
+
+// Option lists for the filters. Tickers narrow to the chosen sector.
+query: sector_suggest is companies -> { group_by: sector; order_by: sector }
+query: ticker_suggest is companies -> {
+  where: sector ~ $SECTOR
+  group_by: ticker
+  order_by: ticker
+}

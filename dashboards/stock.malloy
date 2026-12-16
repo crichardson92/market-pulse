@@ -1,0 +1,48 @@
+##! experimental.givens
+import "../market.malloy"
+
+#" One stock (or a few, comma-separated) against the S&P 500: price, monthly returns and rate sensitivity.
+# artifact { title="Stock Detail" givens { TICKER="NKE" PERIOD="this year" } } dashboard {columns=6}
+query: stock_detail is prices -> {
+  where:
+    ticker ~ $TICKER,
+    trade_date ~ $PERIOD
+  # colspan=2
+  aggregate:
+    # label="Return" percent
+    stock_return is period_return
+    # label="S&P 500 (SPY) return" percent
+    market_return is macro.spy_return
+    # label="Latest price" currency=usd
+    price_now is companies.latest_price
+    # label="Volatility (annualized)" percent
+    stock_volatility is volatility
+    # label="High close" currency=usd
+    period_high is high_close
+    # label="Low close" currency=usd
+    period_low is low_close
+  # colspan=3
+  nest:
+    # break colspan=6 line_chart { x=trade_date y=price series=ticker } label="Closing price"
+    price_history is {
+      group_by: trade_date, ticker
+      aggregate:
+        # currency=usd label="Close"
+        price is max(close)
+      order_by: trade_date asc
+    }
+    # line_chart { x=trade_month y=['period_return', 'spy_return'] } label="Monthly return vs S&P 500"
+    by_month
+    # bar_chart { x=rate_regime y=['annualized_return', 'spy_annualized_return'] } label="Annualized return by Fed funds rate level"
+    by_rate_regime is {
+      group_by: macro.rate_regime
+      aggregate: annualized_return, macro.spy_annualized_return, trading_days
+      order_by: rate_regime asc
+    }
+    # colspan=6 label="Company profile"
+    profile is {
+      group_by:
+        ticker, companies.company, companies.sector, companies.industry,
+        companies.hq_city, companies.hq_state, companies.founded_year, companies.date_added
+    }
+}

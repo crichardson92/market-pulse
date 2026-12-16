@@ -1,0 +1,29 @@
+##! experimental.givens
+import "../market.malloy"
+
+#" How the S&P 500 and its 11 sectors are doing. Click a sector or a ticker to dig in.
+# artifact { title="Market Overview" givens { PERIOD="this year" } } dashboard {columns=6}
+query: market_overview is prices -> {
+  where: trade_date ~ $PERIOD
+  # colspan=2
+  aggregate:
+    # label="S&P 500 (SPY) return" percent
+    market_return is macro.spy_return
+    # label="Average stock return" percent
+    avg_stock_return is period_return
+    # label="Data through"
+    latest_day is data_through
+  # colspan=3
+  nest:
+    # break
+    # bar_chart { x=sector y=period_return } label="Sector returns (average stock)"
+    by_sector
+    # line_chart { x=trade_month y=['period_return', 'spy_return'] } label="Monthly return: average stock vs S&P 500"
+    by_month
+    # label="Top 10 stocks"
+    top_stocks
+    # label="Bottom 10 stocks"
+    bottom_stocks
+    # colspan=6 shape_map label="Where S&P 500 companies are headquartered"
+    hq_map
+}

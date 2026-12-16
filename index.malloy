@@ -1,0 +1,5 @@
+##" Daily S&P 500 stock returns by sector, joined with interest rates, inflation and other FRED economic data. Updates every weekday.
+## dataset { title="Market Pulse" }
+
+import { prices, companies, macro, PERIOD, SECTOR, TICKER } from 'market.malloy'
+export { prices, companies, macro, PERIOD, SECTOR, TICKER }

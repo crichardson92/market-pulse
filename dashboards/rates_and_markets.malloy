@@ -1,0 +1,54 @@
+##! experimental.givens
+import "../market.malloy"
+
+#" Interest rates, inflation and jobs next to stock returns: which sectors do best when rates are high or low?
+# artifact { title="Rates & Markets" } dashboard {columns=6}
+query: rates_and_markets is prices -> {
+  where: trade_date ~ $PERIOD
+  # colspan=2
+  aggregate:
+    # label="Avg Fed funds rate (%)"
+    fed_funds_avg is macro.avg_fed_funds
+    # label="Avg 10-yr Treasury (%)"
+    ten_year_avg is macro.avg_10y
+    # label="Avg inflation, CPI y/y (%)"
+    inflation_avg is macro.avg_cpi_yoy
+  # colspan=3
+  nest:
+    # break line_chart { x=trade_month y=['avg_fed_funds', 'avg_2y', 'avg_10y'] } label="Interest rates (%)"
+    rates_by_month is {
+      group_by:
+        # label="Month"
+        trade_month is trade_date.month
+      aggregate: macro.avg_fed_funds, macro.avg_2y, macro.avg_10y
+      order_by: trade_month asc
+    }
+    # line_chart { x=trade_month y=['avg_cpi_yoy', 'avg_unemployment'] } label="Inflation and unemployment (%)"
+    economy_by_month is {
+      group_by:
+        # label="Month"
+        trade_month is trade_date.month
+      aggregate: macro.avg_cpi_yoy, macro.avg_unemployment
+      order_by: trade_month asc
+    }
+    # bar_chart { x=rate_regime y=['annualized_return', 'spy_annualized_return'] } label="Annualized return by Fed funds rate level"
+    by_rate_regime is {
+      group_by: macro.rate_regime
+      aggregate: annualized_return, macro.spy_annualized_return, trading_days
+      order_by: rate_regime asc
+    }
+    # line_chart { x=trade_month y=avg_vix } label="Market fear gauge (VIX, monthly average)"
+    fear_by_month is {
+      group_by:
+        # label="Month"
+        trade_month is trade_date.month
+      aggregate: macro.avg_vix
+      order_by: trade_month asc
+    }
+    # colspan=6 bar_chart { x=sector y=annualized_return series=rate_regime } label="Sector returns by rate level (annualized, average stock)"
+    sector_by_regime is {
+      group_by: companies.sector, macro.rate_regime
+      aggregate: annualized_return
+      order_by: sector asc
+    }
+}

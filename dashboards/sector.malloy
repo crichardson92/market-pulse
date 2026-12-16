@@ -1,0 +1,37 @@
+##! experimental.givens
+import "../market.malloy"
+
+#" One sector up close: its industries, its stocks, and how it compares with the S&P 500.
+# artifact { title="Sector Detail" givens { SECTOR="Information Technology" PERIOD="this year" } } dashboard {columns=6}
+query: sector_detail is prices -> {
+  where:
+    companies.sector ~ $SECTOR,
+    trade_date ~ $PERIOD
+  # colspan=2
+  aggregate:
+    # label="Sector return (average stock)" percent
+    sector_return is period_return
+    # label="S&P 500 (SPY) return" percent
+    market_return is macro.spy_return
+    # label="Volatility (annualized)" percent
+    sector_volatility is volatility
+  # colspan=3
+  nest:
+    # break
+    # bar_chart { x=industry y=period_return } label="Industry returns"
+    by_industry is {
+      group_by: companies.industry
+      aggregate: period_return, stock_count
+      order_by: period_return desc
+    }
+    # line_chart { x=trade_month y=['period_return', 'spy_return'] } label="Monthly return: sector vs S&P 500"
+    by_month
+    # colspan=6 label="Every stock in the sector"
+    stocks is {
+      group_by: ticker, companies.company, companies.industry
+      aggregate: period_return, volatility, companies.latest_price, pct_days_up
+      order_by: period_return desc
+    }
+    # colspan=6 shape_map label="Headquarters by state"
+    hq_map
+}
