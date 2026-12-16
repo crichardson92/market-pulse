@@ -37,6 +37,8 @@ Three files in `docs/`, rebuilt by `scripts/build_data.py`:
 
 To run it by hand: **Actions** tab → **refresh-data** → **Run workflow**.
 
+**FRED API key (recommended).** FRED's public download page can time out from GitHub's servers, so the script uses FRED's official API when it has a key. Get a free key at https://fred.stlouisfed.org/docs/api/api_key.html, then add it in the repo under **Settings → Secrets and variables → Actions → New repository secret**, named `FRED_API_KEY`. Without a key, the script falls back to the public download and retries if it's slow.
+
 ## The model
 
 - `market.malloy` defines the sources `companies`, `macro` and `prices`. `prices` joins to the other two.

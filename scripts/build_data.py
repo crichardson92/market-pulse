@@ -10,6 +10,8 @@ The GitHub Action runs the same command every weekday after the market closes.
 """
 
 import io
+import json
+import os
 import sys
 import time
 import urllib.request
@@ -50,10 +52,20 @@ US_STATES = {
 }
 
 
-def fetch_text(url: str) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "market-pulse-dashboard"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.read().decode("utf-8")
+def fetch_text(url: str, tries: int = 4, timeout: int = 120) -> str:
+    """Download a URL as text, retrying with a growing wait if the server is slow."""
+    headers = {"User-Agent": "Mozilla/5.0 (market-pulse student dashboard)"}
+    for attempt in range(1, tries + 1):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode("utf-8")
+        except Exception as e:                     # timeouts, 5xx, dropped connections
+            if attempt == tries:
+                raise
+            wait = 20 * attempt
+            print(f"  {url.split('?')[0]} failed ({e}); retrying in {wait}s")
+            time.sleep(wait)
 
 
 # ---------------------------------------------------------------- companies
@@ -123,12 +135,32 @@ def attach_latest(companies: pd.DataFrame, prices: pd.DataFrame) -> pd.DataFrame
 
 
 # ---------------------------------------------------------------- macro
+FRED_FROM = "2019-01-01"      # two years early, so inflation (vs a year ago) has history
+
+
 def download_fred(series_id: str) -> pd.Series:
-    text = fetch_text(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}")
-    df = pd.read_csv(io.StringIO(text))
+    """One FRED series as a date-indexed Series.
+
+    With a FRED_API_KEY (free at fred.stlouisfed.org, saved as a GitHub secret)
+    this uses FRED's official API, which is the reliable route. Without one it
+    falls back to the public CSV download, which can be slow from cloud servers.
+    """
+    key = os.environ.get("FRED_API_KEY", "").strip()
+    if key:
+        text = fetch_text(
+            "https://api.stlouisfed.org/fred/series/observations"
+            f"?series_id={series_id}&api_key={key}&file_type=json"
+            f"&observation_start={FRED_FROM}")
+        obs = json.loads(text)["observations"]
+        df = pd.DataFrame(obs)[["date", "value"]]
+    else:
+        text = fetch_text("https://fred.stlouisfed.org/graph/fredgraph.csv"
+                          f"?id={series_id}&cosd={FRED_FROM}")
+        df = pd.read_csv(io.StringIO(text))
     df.columns = ["obs_date", "value"]
     df["obs_date"] = pd.to_datetime(df["obs_date"])
     df["value"] = pd.to_numeric(df["value"], errors="coerce")       # "." = missing
+    print(f"FRED {series_id}: {df['value'].notna().sum()} observations")
     return df.dropna().set_index("obs_date")["value"]
 
 

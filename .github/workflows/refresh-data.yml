@@ -24,6 +24,8 @@ jobs:
         run: pip install -r scripts/requirements.txt
 
       - name: Build data (S&P 500 list + Yahoo prices + FRED)
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}   # optional; see README
         run: python scripts/build_data.py
 
       - name: Commit refreshed data
